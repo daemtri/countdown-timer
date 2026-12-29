@@ -14,7 +14,7 @@
 #include <wchar.h>
 
 #define CT_MAX_PROCS 1024
-#define CT_MAX_LINE 2048
+#define CT_MAX_LINE 4096
 #define CT_NAME_CHARS 260
 #define CT_TITLE_CHARS 300
 
@@ -32,15 +32,19 @@ static int ct_is_shell_class(const wchar_t *cls) {
            wcscmp(cls, L"Windows.UI.Core.CoreWindow") == 0;
 }
 
-static int ct_utf8(const wchar_t *src, char *dst, int cap) {
+// Copies at most max_wchars wide chars from src into dst as NUL-terminated UTF-8.
+static int ct_utf8(const wchar_t *src, int max_wchars, char *dst, int cap) {
     if (cap <= 0) return 0;
-    int n = WideCharToMultiByte(CP_UTF8, 0, src, -1, dst, cap, NULL, NULL);
-    if (n <= 0) {
+    if (cap == 1) {
         dst[0] = '\0';
         return 0;
     }
-    dst[cap - 1] = '\0';
-    return n - 1;
+    int wlen = (int)wcslen(src);
+    if (wlen > max_wchars) wlen = max_wchars;
+    int n = WideCharToMultiByte(CP_UTF8, 0, src, wlen, dst, cap - 1, NULL, NULL);
+    if (n < 0) n = 0;
+    dst[n] = '\0';
+    return n;
 }
 
 static void ct_sanitize(char *s) {
@@ -81,7 +85,7 @@ static void ct_process_name(DWORD pid, char *out, int cap) {
         for (wchar_t *p = full; *p; p++) {
             if (*p == L'\\' || *p == L'/') base = p + 1;
         }
-        ct_utf8(base, utf8, (int)sizeof(utf8));
+        ct_utf8(base, CT_NAME_CHARS - 1, utf8, (int)sizeof(utf8));
         snprintf(out, (size_t)cap, "%s", utf8);
     } else {
         snprintf(out, (size_t)cap, "未知进程");
@@ -126,7 +130,7 @@ static BOOL CALLBACK ct_enum_proc(HWND hwnd, LPARAM lp) {
     CtWindowProc *item = &ctx->items[ctx->count];
     item->pid = pid;
     ct_process_name(pid, item->name, (int)sizeof(item->name));
-    ct_utf8(title_w, item->title, (int)sizeof(item->title));
+    ct_utf8(title_w, CT_TITLE_CHARS - 1, item->title, (int)sizeof(item->title));
     ct_sanitize(item->name);
     ct_sanitize(item->title);
     ct_trim(item->name);

@@ -78,7 +78,7 @@
 **Interfaces:**
 - Consumes Task 2/3 state and messages.
 
-- [ ] Build 760×660 dark card layout: header, left countdown card (clock, progress, fields, buttons, hint), right action card (segments, process list/empty state/refresh, shutdown notice, lock checkbox, order segments), status callout, footer.
+- [ ] Build 760×700 dark card layout: header, left countdown card (clock, progress, fields, buttons, hint), right action card (segments, process list/empty state/refresh, shutdown notice, lock checkbox, order segments), status callout, footer.
 - [ ] Implement all interactive messages, disabled/locked states, selected row highlight, status tones.
 - [ ] Commit.
 

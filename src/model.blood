@@ -18,6 +18,9 @@ pub enum Phase {
 }
 
 @derive(Copy, Eq, Show)
+pub enum TickAction { Ignore, Reschedule, Fire }
+
+@derive(Copy, Eq, Show)
 pub enum Step {
     Shutdown
     CloseProcess { pid: u32 }
@@ -44,6 +47,12 @@ pub struct Notice {
     pub tone: Tone
     pub title: str
     pub detail: str
+}
+
+@derive(Copy)
+pub struct ActionOutcome {
+    pub action_code: Option<i32>
+    pub lock_code: Option<i32>
 }
 
 pub enum Msg {

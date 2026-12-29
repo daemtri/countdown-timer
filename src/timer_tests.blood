@@ -1,0 +1,54 @@
+namespace countdown_timer
+
+test "start_phase sets an absolute deadline and remaining_ns counts down" {
+    let phase = start_phase(1_000, 5_000, 1)
+    assert phase == Phase.Running { deadline_ns: 6_000, total_ns: 5_000, gen: 1 }
+    assert remaining_ns(phase, 1_000) == 5_000
+    assert remaining_ns(phase, 3_500) == 2_500
+    assert remaining_ns(phase, 6_000) == 0
+    assert remaining_ns(phase, 9_000) == 0
+    assert remaining_ns(Phase.Idle, 1_000) == 0
+    assert remaining_ns(Phase.Finished, 1_000) == 0
+}
+
+test "pause_phase freezes remaining time and resume_phase shifts the deadline" {
+    let running = start_phase(1_000, 5_000, 1)
+    let paused = pause_phase(running, 3_500, 2)
+    assert paused == Option.Some(Phase.Paused { remaining_ns: 2_500, total_ns: 5_000, gen: 2 })
+    if paused is .Some(p) {
+        assert remaining_ns(p, 99_000) == 2_500
+        let resumed = resume_phase(p, 9_000, 3)
+        assert resumed == Option.Some(Phase.Running { deadline_ns: 11_500, total_ns: 5_000, gen: 3 })
+    }
+    assert pause_phase(Phase.Idle, 0, 2) == Option.None
+    assert resume_phase(Phase.Running { deadline_ns: 10, total_ns: 10, gen: 1 }, 0, 2) == Option.None
+}
+
+test "tick_action ignores stale generations and fires only at the deadline" {
+    let running = Phase.Running { deadline_ns: 6_000, total_ns: 5_000, gen: 2 }
+    assert tick_action(running, 1, 6_000) == TickAction.Ignore
+    assert tick_action(running, 2, 5_999) == TickAction.Reschedule
+    assert tick_action(running, 2, 6_000) == TickAction.Fire
+    assert tick_action(Phase.Finished, 2, 99_999) == TickAction.Ignore
+    assert tick_action(Phase.Idle, 2, 99_999) == TickAction.Ignore
+    let paused = Phase.Paused { remaining_ns: 100, total_ns: 5_000, gen: 2 }
+    assert tick_action(paused, 2, 99_999) == TickAction.Ignore
+}
+
+test "pause and resume sequence drops old ticks and keeps one live deadline" {
+    let running = start_phase(0, 1_000, 1)
+    let paused = pause_phase(running, 300, 2)
+    assert paused is .Some(_)
+    if paused is .Some(p) {
+        assert tick_action(p, 1, 10_000) == TickAction.Ignore
+        assert tick_action(p, 2, 10_000) == TickAction.Ignore
+        let resumed = resume_phase(p, 5_000, 3)
+        assert resumed is .Some(_)
+        if resumed is .Some(r) {
+            assert remaining_ns(r, 5_000) == 700
+            assert tick_action(r, 2, 10_000) == TickAction.Ignore
+            assert tick_action(r, 3, 5_699) == TickAction.Reschedule
+            assert tick_action(r, 3, 5_700) == TickAction.Fire
+        }
+    }
+}

@@ -173,6 +173,17 @@ test "truncate_title trims and truncates by characters without splitting UTF-8" 
     assert truncate_title("anything", 0) == ""
 }
 
+test "prepare_edit clears a finished run and restores the ready notice" {
+    let s = State.new([])
+    s.phase = Phase.Finished
+    s.notice = Notice { tone: Tone.Ok, title: "执行完成", detail: "已请求关机" }
+    prepare_edit(mut s)
+    assert s.phase == Phase.Idle
+    assert s.notice.tone == Tone.Info
+    assert s.notice.title == "准备就绪"
+    assert s.notice.detail.contains("开始倒计时")
+}
+
 test "State.new starts idle with a 10 minute default and info notice" {
     let s = State.new([])
     assert s.hour == "0" && s.minute == "10" && s.second == "0"

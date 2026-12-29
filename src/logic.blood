@@ -57,6 +57,69 @@ pub fn format_hms_ceil(ns: u64) -> str {
     "${two_digits(h)}:${two_digits(m)}:${two_digits(s)}"
 }
 
+pub fn is_locked(s: State) -> bool {
+    s.phase is .Running { .. } || s.phase is .Paused { .. }
+}
+
+pub fn prepare_edit(mut s: State) {
+    if s.phase is .Finished {
+        s.phase = Phase.Idle
+    }
+    s.notice = Notice.def()
+}
+
+pub fn start_phase(now_ns: u64, duration_ns: u64, gen: u64) -> Phase {
+    Phase.Running { deadline_ns: now_ns + duration_ns, total_ns: duration_ns, gen }
+}
+
+pub fn remaining_ns(phase: Phase, now_ns: u64) -> u64 {
+    match phase {
+        .Running { deadline_ns, total_ns, .. } => {
+            let rem = if deadline_ns > now_ns { deadline_ns - now_ns } else { 0 }
+            if rem > total_ns { total_ns } else { rem }
+        }
+        .Paused { remaining_ns, total_ns, .. } => if remaining_ns > total_ns { total_ns } else { remaining_ns }
+        _ => 0
+    }
+}
+
+pub fn pause_phase(phase: Phase, now_ns: u64, new_gen: u64) -> Option<Phase> {
+    match phase {
+        .Running { total_ns, .. } => Option.Some(Phase.Paused {
+            remaining_ns: remaining_ns(phase, now_ns)
+            total_ns
+            gen: new_gen
+        })
+        _ => Option.None
+    }
+}
+
+pub fn resume_phase(phase: Phase, now_ns: u64, new_gen: u64) -> Option<Phase> {
+    match phase {
+        .Paused { remaining_ns, total_ns, .. } => Option.Some(Phase.Running {
+            deadline_ns: now_ns + remaining_ns
+            total_ns
+            gen: new_gen
+        })
+        _ => Option.None
+    }
+}
+
+pub fn tick_action(phase: Phase, token: u64, now_ns: u64) -> TickAction {
+    match phase {
+        .Running { deadline_ns, gen, .. } => {
+            if gen != token {
+                TickAction.Ignore
+            } else if now_ns >= deadline_ns {
+                TickAction.Fire
+            } else {
+                TickAction.Reschedule
+            }
+        }
+        _ => TickAction.Ignore
+    }
+}
+
 pub fn progress_permille(phase: Phase, now_ns: u64) -> u64 {
     match phase {
         .Idle => 0
@@ -100,7 +163,7 @@ pub fn parse_process_lines(text: str) -> Vec<ProcessInfo> {
         if has_pid(out, pid) { continue }
 
         let raw_name = parts[1].trim()
-        let name = if raw_name.len() == 0 { "未知进程".clone() } else { raw_name.clone() }
+        let name = if raw_name.len() == 0 { "未知进程" } else { raw_name.clone() }
 
         let title_buf = ""
         for k in 2..parts.len() {
@@ -108,7 +171,7 @@ pub fn parse_process_lines(text: str) -> Vec<ProcessInfo> {
             title_buf = "$title_buf${parts[k]}"
         }
         let raw_title = title_buf.trim()
-        let title = if raw_title.len() == 0 { "(无标题窗口)".clone() } else { raw_title.clone() }
+        let title = if raw_title.len() == 0 { "(无标题窗口)" } else { raw_title.clone() }
 
         out.push(ProcessInfo { pid, name: name, title: title })
     }

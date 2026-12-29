@@ -1,0 +1,894 @@
+namespace countdown_timer
+
+@derive(Copy, Eq)
+enum BtnKind { Primary, Secondary, Danger }
+
+fn c(hex: u32) -> ui.Color {
+    ui.Color.from_rgb(hex, 1.0)
+}
+
+fn tone_color(tone: Tone) -> ui.Color {
+    match tone {
+        .Info => c(0x7DD3FC)
+        .Ok => c(0x4ADE80)
+        .Warn => c(0xFBBF24)
+        .Danger => c(0xFB7185)
+    }
+}
+
+fn phase_status(s: State) -> (str, ui.Color) {
+    match s.phase {
+        .Idle => ("待机", c(0x94A3B8))
+        .Running { .. } => ("运行中", c(0x4ADE80))
+        .Paused { .. } => ("已暂停", c(0xFBBF24))
+        .Finished => ("已完成", c(0x94A3B8))
+    }
+}
+
+fn btn_palette(kind: BtnKind) -> (ui.Color, ui.Color, ui.Color, ui.Color, ui.Color, f32) {
+    match kind {
+        BtnKind.Primary => (
+            c(0x2F6FED),
+            c(0x3E7EF8),
+            c(0x255FD1),
+            c(0xFFFFFF),
+            c(0x7AAEFF).with_alpha(0.55),
+            1.0,
+        )
+        BtnKind.Secondary => (
+            c(0x1B2434),
+            c(0x222D40),
+            c(0x151D2B),
+            c(0xF3F6FB),
+            c(0x33405A),
+            1.0,
+        )
+        BtnKind.Danger => (
+            c(0x3A1D26),
+            c(0x4A2430),
+            c(0x30161E),
+            c(0xFDA4AF),
+            c(0x9F4356).with_alpha(0.8),
+            1.0,
+        )
+    }
+}
+
+fn ct_button<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    w: ui.Sizing,
+    h: f32,
+    kind: BtnKind,
+    disabled: bool,
+    move msg: Msg,
+) {
+    let id = v.scope_id().child(key)
+    let (bg, hover, pressed, fg, border, bw) = btn_palette(kind)
+    let font = ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+    let st = v.style(ui.Style {
+        font: font
+        bg: .Some(bg)
+        hover_bg: .Some(hover)
+        pressed_bg: .Some(pressed)
+        color: .Some(fg)
+        border_w: bw
+        border: .Some(border)
+        radius: 9.0
+        pad: ui.Insets.xy(14.0, 8.0)
+        focus_for: id
+        opacity: if disabled { 0.45 } else { 1.0 }
+    })
+    if disabled {
+        let _ = move msg
+        let label_st = v.style(ui.Style { font: font, color: .Some(fg) })
+        v.row(key, ui.Box { w, h: .Fixed { pt: h }, style: st, align: .Center, justify: .Center }, |mut v| {
+            v.describe(ui.DISABLED, "")
+            v.text_box("label", label, .Fill, .Hug, label_st)
+        })
+        return
+    }
+    v.button_box(key, label, w, .Fixed { pt: h }, st, move msg)
+}
+
+fn seg_item_style<Msg>(mut v: ui.View<Msg>, key: str, selected: bool) -> ui.StyleId {
+    let id = v.scope_id().child(key)
+    v.style(ui.Style {
+        font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center)
+        bg: .Some(if selected { c(0x2F6FED) } else { ui.Color.clear() })
+        hover_bg: .Some(if selected { c(0x3E7EF8) } else { c(0x172033) })
+        pressed_bg: .Some(if selected { c(0x255FD1) } else { c(0x111925) })
+        color: .Some(if selected { c(0xFFFFFF) } else { c(0x94A3B8) })
+        radius: 7.0
+        focus_for: id
+    })
+}
+
+fn seg_static_item<Msg>(mut v: ui.View<Msg>, key: str, label: str, width: f32, selected: bool) {
+    let st = v.style(ui.Style {
+        bg: .Some(if selected { c(0x2F6FED) } else { ui.Color.clear() })
+        radius: 7.0
+        pad: ui.Insets.xy(4.0, 4.0)
+    })
+    v.row(key, ui.Box {
+        w: .Fixed { pt: width }
+        h: .Fill
+        style: st
+        align: .Center
+        justify: .Center
+    }, |mut v| {
+        let label_st = v.style(ui.Style {
+            font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center)
+            color: .Some(if selected { c(0xFFFFFF) } else { c(0x94A3B8) })
+        })
+        v.text_box("label", label, .Fill, .Hug, label_st)
+    })
+}
+
+fn segmented2<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    left_label: str,
+    right_label: str,
+    choice: u64,
+    width: f32,
+    disabled: bool,
+    move left_msg: Msg,
+    move right_msg: Msg,
+) {
+    let item_w = (width - 8.0) / 2.0
+    if disabled {
+        let _ = move left_msg
+        let _ = move right_msg
+        let dim_track_st = v.style(ui.Style {
+            bg: .Some(c(0x0D121C))
+            border_w: 1.0
+            border: .Some(c(0x222C3E))
+            radius: 10.0
+            pad: ui.Insets.all(3.0)
+            opacity: 0.55
+        })
+        v.row(key, ui.Box {
+            w: .Fixed { pt: width }
+            h: .Fixed { pt: 38.0 }
+            style: dim_track_st
+            gap: 2.0
+            align: .Center
+        }, |mut v| {
+            seg_static_item(mut v, "left", left_label, item_w, choice == 0)
+            seg_static_item(mut v, "right", right_label, item_w, choice == 1)
+        })
+        return
+    }
+    let track_st = v.style(ui.Style {
+        bg: .Some(c(0x0D121C))
+        border_w: 1.0
+        border: .Some(c(0x222C3E))
+        radius: 10.0
+        pad: ui.Insets.all(3.0)
+    })
+    v.row(key, ui.Box {
+        w: .Fixed { pt: width }
+        h: .Fixed { pt: 38.0 }
+        style: track_st
+        gap: 2.0
+        align: .Center
+    }, |mut v| {
+        let left_st = seg_item_style(mut v, "left", choice == 0)
+        let right_st = seg_item_style(mut v, "right", choice == 1)
+        v.button_box("left", left_label, .Fixed { pt: item_w }, .Fill, left_st, move left_msg)
+        v.button_box("right", right_label, .Fixed { pt: item_w }, .Fill, right_st, move right_msg)
+    })
+}
+
+fn draw_time_field(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    value: str,
+    spec: ui.FieldSpec,
+    kind: u64,
+    locked: bool,
+) {
+    v.col("col_${key}", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }, |mut v| {
+        let label_st = v.style(ui.Style {
+            font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center)
+            color: .Some(c(0x7C8BA1))
+        })
+        v.text_box("label_${key}", label, .Fill, .Hug, label_st)
+        if locked {
+            let display = if value.trim().len() == 0 { "0" } else { value }
+            let box_st = v.style(ui.Style {
+                bg: .Some(c(0x0D121C))
+                border_w: 1.0
+                border: .Some(c(0x1E2738))
+                radius: 8.0
+                opacity: 0.78
+            })
+            v.row("locked_${key}", ui.Box {
+                w: .Fill
+                h: .Fixed { pt: 38.0 }
+                style: box_st
+                align: .Center
+                justify: .Center
+            }, |mut v| {
+                let value_st = v.style(ui.Style {
+                    font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center)
+                    color: .Some(c(0x7C8BA1))
+                })
+                v.text_box("locked_val_${key}", display, .Fill, .Hug, value_st)
+            })
+        } else if kind == 0 {
+            v.field(key, label, value, spec, { move text => Msg.HourChanged { text } })
+        } else if kind == 1 {
+            v.field(key, label, value, spec, { move text => Msg.MinuteChanged { text } })
+        } else {
+            v.field(key, label, value, spec, { move text => Msg.SecondChanged { text } })
+        }
+    })
+}
+
+fn draw_countdown_card(s: State, mut v: ui.View<Msg>) {
+    let locked = is_locked(s)
+    let card_st = v.style(ui.Style {
+        bg: .Some(c(0x121824))
+        border_w: 1.0
+        border: .Some(c(0x232C3D))
+        radius: 14.0
+        pad: ui.Insets.all(18.0)
+    })
+    v.col("countdown_card", ui.Box {
+        w: .Fixed { pt: 288.0 }
+        h: .Hug
+        gap: 12.0
+        style: card_st
+    }, |mut v| {
+        v.row("cd_head", ui.Box {
+            w: .Fill
+            h: .Hug
+            justify: .SpaceBetween
+            align: .Center
+        }, |mut v| {
+            let title_st = v.style(ui.Style {
+                font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+                color: .Some(c(0xF3F6FB))
+            })
+            v.text("cd_title", "倒计时", title_st)
+            let (status_label, status_color) = phase_status(s)
+            let status_st = v.style(ui.Style {
+                font: ui.Font.sized(11.5, ui.FACE_MEDIUM)
+                color: .Some(status_color)
+            })
+            v.text("cd_status", status_label, status_st)
+        })
+
+        let now = std.perf.now_ns()
+        let finished = s.phase is .Finished
+        let running = s.phase is .Running { .. }
+        let paused = s.phase is .Paused { .. }
+        let remaining = match s.phase {
+            .Idle => duration_or_zero(s.hour, s.minute, s.second)
+            .Running { .. } => remaining_ns(s.phase, now)
+            .Paused { .. } => remaining_ns(s.phase, now)
+            .Finished => 0
+        }
+        let clock_text = if finished { "00:00:00" } else { format_hms_ceil(remaining) }
+        let caption = if finished { "已完成" } else if running { "剩余时间" } else if paused { "已暂停" } else { "倒计时时长" }
+        let clock_color = if running { c(0xF3F6FB) } else if paused { c(0xFBBF24) } else if finished { c(0x64748B) } else { c(0xE2E8F0) }
+
+        let clock_st = v.style(ui.Style {
+            bg: .Some(c(0x0D121C))
+            border_w: 1.0
+            border: .Some(c(0x1E2738))
+            radius: 12.0
+            pad: ui.Insets.xy(10.0, 14.0)
+        })
+        v.col("clock_panel", ui.Box {
+            w: .Fill
+            h: .Hug
+            gap: 4.0
+            style: clock_st
+            align: .Center
+        }, |mut v| {
+            let cap_st = v.style(ui.Style {
+                font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center)
+                color: .Some(c(0x64748B))
+            })
+            v.text_box("clock_cap", caption, .Fill, .Hug, cap_st)
+            let big_st = v.style(ui.Style {
+                font: ui.Font.aligned(42.0, ui.FACE_SEMIBOLD, .Center)
+                color: .Some(clock_color)
+            })
+            v.text_box("clock", clock_text, .Fill, .Hug, big_st)
+        })
+
+        let permille = progress_permille(s.phase, now)
+        let fill_w = 252.0 * permille.to_f32() / 1000.0
+        let track_st = v.style(ui.Style {
+            bg: .Some(c(0x1B2434))
+            radius: 3.0
+            corners: .Capsule
+        })
+        v.stack("progress", ui.Box { w: .Fill, h: .Fixed { pt: 6.0 }, style: track_st }, |mut v| {
+            if fill_w > 0.0 {
+                let fill_st = v.style(ui.Style {
+                    bg: .Some(c(0x4C8DFF))
+                    radius: 3.0
+                    corners: .Capsule
+                })
+                v.rect("fill", ui.Box { w: .Fixed { pt: fill_w }, h: .Fill, style: fill_st })
+            }
+        })
+
+        let field_style = v.style(ui.Style {
+            bg: .Some(c(0x0D121C))
+            color: .Some(if locked { c(0x64748B) } else { c(0xF3F6FB) })
+            font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center)
+            border_w: 1.0
+            border: .Some(c(0x263145))
+            radius: 8.0
+            pad: ui.Insets.xy(6.0, 8.0)
+            opacity: if locked { 0.65 } else { 1.0 }
+        })
+        let spec = ui.FieldSpec { w: .Fill, h: .Fixed { pt: 38.0 }, style: field_style }
+        v.row("fields", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Start }, |mut v| {
+            draw_time_field(mut v, "hour", "小时", s.hour, spec, 0, locked)
+            draw_time_field(mut v, "minute", "分钟", s.minute, spec, 1, locked)
+            draw_time_field(mut v, "second", "秒", s.second, spec, 2, locked)
+        })
+
+        let hint_text = if paused { "已暂停，配置已锁定" } else if running { "计时进行中，配置已锁定" } else { "小时 0–99，分钟 / 秒 0–59" }
+        let hint_st = v.style(ui.Style {
+            font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center)
+            color: .Some(if locked { c(0xFBBF24) } else { c(0x64748B) })
+        })
+        v.text_box("hint", hint_text, .Fill, .Hug, hint_st)
+
+        v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
+            match s.phase {
+                .Idle => ct_button(mut v, "start", "开始倒计时", .Fill, 40.0, BtnKind.Primary, false, Msg.Start),
+                .Finished => ct_button(mut v, "restart", "重新开始", .Fill, 40.0, BtnKind.Primary, false, Msg.Start),
+                .Running { .. } => {
+                    ct_button(mut v, "pause", "暂停", .Fill, 40.0, BtnKind.Secondary, false, Msg.Pause)
+                    ct_button(mut v, "cancel", "取消", .Fill, 40.0, BtnKind.Danger, false, Msg.Cancel)
+                }
+                .Paused { .. } => {
+                    ct_button(mut v, "resume", "继续", .Fill, 40.0, BtnKind.Primary, false, Msg.Resume)
+                    ct_button(mut v, "cancel", "取消", .Fill, 40.0, BtnKind.Danger, false, Msg.Cancel)
+                }
+            }
+        })
+    })
+}
+
+fn draw_process_panel(s: State, mut v: ui.View<Msg>, locked: bool) {
+    let list_st = v.style(ui.Style {
+        bg: .Some(c(0x0D121C))
+        border_w: 1.0
+        border: .Some(c(0x222C3E))
+        radius: 10.0
+        pad: ui.Insets.all(4.0)
+    })
+    v.col("process_panel", ui.Box {
+        w: .Fill
+        h: .Fixed { pt: 152.0 }
+        style: list_st
+        gap: 4.0
+    }, |mut v| {
+        if s.processes.len() == 0 {
+            v.col("empty", ui.Box {
+                w: .Fill
+                h: .Fill
+                gap: 4.0
+                align: .Center
+                justify: .Center
+            }, |mut v| {
+                let t1 = v.style(ui.Style {
+                    font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center)
+                    color: .Some(c(0x94A3B8))
+                })
+                v.text_box("empty_title", "未检测到可见窗口进程", .Fill, .Hug, t1)
+                let t2 = v.style(ui.Style {
+                    font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center)
+                    color: .Some(c(0x64748B))
+                })
+                v.text_box("empty_hint", "打开任意程序后点击“刷新”", .Fill, .Hug, t2)
+            })
+        } else {
+            v.scroll("process_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }, |mut v| {
+                for p in s.processes {
+                    let selected = s.selected_pid is .Some(sel) && sel == p.pid
+                    let row_bg = if selected { ui.Color.over_srgb(c(0x0D121C), c(0x2F6FED), 0.22) } else { ui.Color.clear() }
+                    let row_hover = if selected { ui.Color.over_srgb(c(0x0D121C), c(0x2F6FED), 0.28) } else { c(0x151D2B) }
+                    let row_border = if selected { c(0x6EA8FF).with_alpha(0.65) } else { ui.Color.clear() }
+                    let row_st = v.style(ui.Style {
+                        bg: .Some(row_bg)
+                        hover_bg: .Some(row_hover)
+                        pressed_bg: .Some(c(0x0F1622))
+                        border_w: 1.0
+                        border: .Some(row_border)
+                        radius: 8.0
+                        pad: ui.Insets.xy(8.0, 6.0)
+                    })
+                    v.row("proc_${p.pid}", ui.Box {
+                        w: .Fill
+                        h: .Hug
+                        gap: 8.0
+                        align: .Center
+                        style: row_st
+                    }, |mut v| {
+                        if !locked { v.on_click(Msg.SelectProcess { pid: p.pid }) }
+                        let mark_st = v.style(ui.Style {
+                            font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+                            color: .Some(if selected { c(0x6EA8FF) } else { c(0x4B5A72) })
+                        })
+                        v.text("mark", if selected { "●" } else { "○" }, mark_st)
+                        v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }, |mut v| {
+                            v.row("top", ui.Box {
+                                w: .Fill
+                                h: .Hug
+                                gap: 8.0
+                                justify: .SpaceBetween
+                                align: .Center
+                            }, |mut v| {
+                                let name_text = truncate_title(p.name, 24)
+                                let name_st = v.style(ui.Style {
+                                    font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+                                    color: .Some(if selected { c(0xF3F6FB) } else { c(0xE2E8F0) })
+                                })
+                                v.text("name", name_text, name_st)
+                                let pid_st = v.style(ui.Style {
+                                    font: ui.Font.sized(11.0, ui.FACE_MEDIUM)
+                                    color: .Some(c(0x64748B))
+                                })
+                                v.text("pid", "PID ${p.pid}", pid_st)
+                            })
+                            let title_text = truncate_title(p.title, 38)
+                            let title_st = v.style(ui.Style {
+                                font: ui.Font.sized(11.0, ui.FACE_REGULAR)
+                                color: .Some(c(0x94A3B8))
+                            })
+                            v.text("title", title_text, title_st)
+                        })
+                    })
+                }
+            })
+        }
+    })
+}
+
+fn draw_action_card(s: State, mut v: ui.View<Msg>) {
+    let locked = is_locked(s)
+    let card_st = v.style(ui.Style {
+        bg: .Some(c(0x121824))
+        border_w: 1.0
+        border: .Some(c(0x232C3D))
+        radius: 14.0
+        pad: ui.Insets.all(18.0)
+    })
+    v.col("action_card", ui.Box {
+        w: .Fill
+        h: .Hug
+        gap: 12.0
+        style: card_st
+    }, |mut v| {
+        v.row("act_head", ui.Box {
+            w: .Fill
+            h: .Hug
+            justify: .SpaceBetween
+            align: .Center
+        }, |mut v| {
+            let title_st = v.style(ui.Style {
+                font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+                color: .Some(c(0xF3F6FB))
+            })
+            v.text("act_title", "结束动作", title_st)
+            let sub_st = v.style(ui.Style {
+                font: ui.Font.sized(11.0, ui.FACE_REGULAR)
+                color: .Some(c(0x64748B))
+            })
+            v.text("act_sub", "倒计时归零后执行", sub_st)
+        })
+
+        let label_st = v.style(ui.Style {
+            font: ui.Font.sized(11.5, ui.FACE_MEDIUM)
+            color: .Some(c(0x94A3B8))
+        })
+        v.col("mode_block", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }, |mut v| {
+            v.text("mode_label", "执行内容", label_st)
+            segmented2(
+                mut v,
+                "mode_seg",
+                "关机",
+                "关闭进程",
+                if s.mode is .Shutdown { 0 } else { 1 },
+                372.0,
+                locked,
+                Msg.SetMode { mode: ActionMode.Shutdown },
+                Msg.SetMode { mode: ActionMode.CloseProcess },
+            )
+        })
+
+        if s.mode is .CloseProcess {
+            v.col("process_block", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }, |mut v| {
+                v.row("proc_head", ui.Box {
+                    w: .Fill
+                    h: .Hug
+                    justify: .SpaceBetween
+                    align: .Center
+                }, |mut v| {
+                    let proc_label = if s.processes.len() > 3 {
+                        "选择目标进程 · 共 ${s.processes.len()} 个（可滚动）"
+                    } else {
+                        "选择目标进程 · 共 ${s.processes.len()} 个"
+                    }
+                    v.text("proc_label", proc_label, label_st)
+                    ct_button(mut v, "refresh", "刷新", .Hug, 28.0, BtnKind.Secondary, locked, Msg.Refresh)
+                })
+                draw_process_panel(s, mut v, locked)
+            })
+        } else {
+            let warn_st = v.style(ui.Style {
+                bg: .Some(ui.Color.over_srgb(c(0x0D121C), c(0xFBBF24), 0.10))
+                border_w: 1.0
+                border: .Some(c(0xFBBF24).with_alpha(0.35))
+                radius: 10.0
+                pad: ui.Insets.xy(14.0, 12.0)
+            })
+            v.col("shutdown_note", ui.Box {
+                w: .Fill
+                h: .Fixed { pt: 152.0 }
+                gap: 8.0
+                style: warn_st
+                justify: .Center
+            }, |mut v| {
+                let t_st = v.style(ui.Style {
+                    font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+                    color: .Some(c(0xFBBF24))
+                })
+                v.text("shutdown_title", "将关闭计算机", t_st)
+                let d_st = v.style(ui.Style {
+                    font: ui.Font.sized(11.5, ui.FACE_REGULAR)
+                    color: .Some(c(0xB6C2D4))
+                })
+                v.text("shutdown_detail", "倒计时归零后会请求关机，并强制结束未响应程序。未保存的工作可能丢失，请先保存文件。", d_st)
+            })
+        }
+
+        let lock_row_st = v.style(ui.Style {
+            pad: ui.Insets.xy(6.0, 6.0)
+            radius: 8.0
+            hover_bg: .Some(c(0x182131))
+            pressed_bg: .Some(c(0x101724))
+            opacity: if locked { 0.55 } else { 1.0 }
+        })
+        v.row("lock_row", ui.Box {
+            w: .Fill
+            h: .Hug
+            gap: 10.0
+            align: .Center
+            style: lock_row_st
+        }, |mut v| {
+            if !locked { v.on_click(Msg.ToggleLock) }
+            let box_st = v.style(ui.Style {
+                bg: .Some(if s.lock { c(0x2F6FED) } else { c(0x0D121C) })
+                border_w: 1.5
+                border: .Some(if s.lock { c(0x8AB6FF) } else { c(0x4B5A72) })
+                radius: 5.0
+            })
+            v.col("check_box", ui.Box {
+                w: .Fixed { pt: 18.0 }
+                h: .Fixed { pt: 18.0 }
+                style: box_st
+                align: .Center
+                justify: .Center
+            }, |mut v| {
+                if s.lock {
+                    let mark_st = v.style(ui.Style {
+                        font: ui.Font.sized(12.0, ui.FACE_BOLD)
+                        color: .Some(c(0xFFFFFF))
+                    })
+                    v.text("check_mark", "✓", mark_st)
+                }
+            })
+            let lock_label_st = v.style(ui.Style {
+                font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
+                color: .Some(c(0xF3F6FB))
+            })
+            v.text("lock_label", "同时锁屏", lock_label_st)
+            v.spacer("lock_gap", .Fill, .Fixed { pt: 1.0 })
+            let lock_state_st = v.style(ui.Style {
+                font: ui.Font.sized(11.0, ui.FACE_MEDIUM)
+                color: .Some(if s.lock { c(0x8AB6FF) } else { c(0x64748B) })
+            })
+            v.text("lock_state", if s.lock { "已启用" } else { "未启用" }, lock_state_st)
+        })
+
+        if s.lock {
+            v.col("order_block", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }, |mut v| {
+                v.text("order_label", "执行顺序", label_st)
+                segmented2(
+                    mut v,
+                    "order_seg",
+                    "先动作，再锁屏",
+                    "先锁屏，再动作",
+                    if s.order is .ActionFirst { 0 } else { 1 },
+                    372.0,
+                    locked,
+                    Msg.SetOrder { order: ExecOrder.ActionFirst },
+                    Msg.SetOrder { order: ExecOrder.LockFirst },
+                )
+            })
+        }
+    })
+}
+
+fn draw_notice(s: State, mut v: ui.View<Msg>) {
+    let ink = tone_color(s.notice.tone)
+    let panel_st = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(c(0x0D121C), ink, 0.10))
+        border_w: 1.0
+        border: .Some(ink.with_alpha(0.35))
+        radius: 10.0
+        pad: ui.Insets.xy(14.0, 10.0)
+    })
+    v.row("notice", ui.Box {
+        w: .Fill
+        h: .Hug
+        gap: 10.0
+        align: .Center
+        style: panel_st
+    }, |mut v| {
+        let symbol = match s.notice.tone {
+            .Info => "i"
+            .Ok => "✓"
+            .Warn => "!"
+            .Danger => "×"
+        }
+        let badge_st = v.style(ui.Style {
+            bg: .Some(ink.with_alpha(0.16))
+            radius: 11.0
+            corners: .Circle
+        })
+        let sym_st = v.style(ui.Style {
+            font: ui.Font.aligned(12.0, ui.FACE_BOLD, .Center)
+            color: .Some(ink)
+        })
+        v.col("badge", ui.Box {
+            w: .Fixed { pt: 22.0 }
+            h: .Fixed { pt: 22.0 }
+            style: badge_st
+            align: .Center
+            justify: .Center
+        }, |mut v| {
+            v.text("sym", symbol, sym_st)
+        })
+        v.col("notice_text", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+            let title_st = v.style(ui.Style {
+                font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+                color: .Some(ink)
+            })
+            v.text("notice_title", s.notice.title, title_st)
+            let detail_st = v.style(ui.Style {
+                font: ui.Font.sized(11.5, ui.FACE_REGULAR)
+                color: .Some(c(0xB6C2D4))
+            })
+            v.text("notice_detail", s.notice.detail, detail_st)
+        })
+    })
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let root_st = v.style(ui.Style {
+        bg: .Some(c(0x0B0F17))
+        pad: ui.Insets.all(24.0)
+    })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 14.0, style: root_st }, |mut v| {
+        v.row("header", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+            let logo_st = v.style(ui.Style {
+                bg: .Some(c(0x2F6FED))
+                radius: 11.0
+            })
+            v.col("logo", ui.Box {
+                w: .Fixed { pt: 40.0 }
+                h: .Fixed { pt: 40.0 }
+                style: logo_st
+                align: .Center
+                justify: .Center
+            }, |mut v| {
+                let glyph_st = v.style(ui.Style {
+                    font: ui.Font.aligned(17.0, ui.FACE_BOLD, .Center)
+                    color: .Some(c(0xFFFFFF))
+                })
+                v.text("logo_glyph", "时", glyph_st)
+            })
+            v.col("titles", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut v| {
+                let title_st = v.style(ui.Style {
+                    font: ui.Font.sized(21.0, ui.FACE_SEMIBOLD)
+                    color: .Some(c(0xF3F6FB))
+                })
+                v.text("app_title", "倒计时助手", title_st)
+                let sub_st = v.style(ui.Style {
+                    font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+                    color: .Some(c(0x94A3B8))
+                })
+                v.text("app_sub", "倒计时结束后，按你配置的顺序执行系统动作", sub_st)
+            })
+        })
+
+        v.row("main", ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Start }, |mut v| {
+            draw_countdown_card(s, mut v)
+            draw_action_card(s, mut v)
+        })
+
+        v.spacer("grow", .Fill, .Fill)
+        draw_notice(s, mut v)
+
+        v.row("footer", ui.Box {
+            w: .Fill
+            h: .Hug
+            justify: .SpaceBetween
+            align: .Center
+        }, |mut v| {
+            let foot_st = v.style(ui.Style {
+                font: ui.Font.sized(11.0, ui.FACE_REGULAR)
+                color: .Some(c(0x5F6F86))
+            })
+            v.text("foot_left", "倒计时期间请保持程序运行", foot_st)
+            v.text("foot_right", "关机 / 关闭进程不可撤销", foot_st)
+        })
+    })
+}
+
+pub fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { NativeSys } {
+    match move msg {
+        .Start => {
+            if is_locked(s) { return }
+            match validate_duration(s.hour, s.minute, s.second) {
+                .Ok { ns } => {
+                    if s.mode is .CloseProcess && s.selected_pid is .None {
+                        s.notice = Notice {
+                            tone: Tone.Danger
+                            title: "请选择要关闭的进程"
+                            detail: "在右侧进程列表中点选一个目标，或点击“刷新”重新扫描。"
+                        }
+                    } else {
+                        let now = std.perf.now_ns()
+                        let gen = s.tick_gen + 1
+                        s.tick_gen = gen
+                        s.phase = start_phase(now, ns, gen)
+                        let name = process_name_for(s.processes, s.selected_pid)
+                        let summary = action_summary(s.mode, s.order, s.lock, s.selected_pid, name)
+                        s.notice = Notice {
+                            tone: Tone.Info
+                            title: "倒计时进行中"
+                            detail: "结束后将执行：$summary。请保持本程序运行。"
+                        }
+                        cmds.after(std.time.millis(100), Msg.Tick { gen })
+                    }
+                }
+                other => {
+                    s.notice = Notice {
+                        tone: Tone.Danger
+                        title: "无法开始"
+                        detail: duration_issue_text(other)
+                    }
+                }
+            }
+        }
+        .Pause => {
+            let now = std.perf.now_ns()
+            let gen = s.tick_gen + 1
+            let next = pause_phase(s.phase, now, gen)
+            if next is .Some(p) {
+                s.tick_gen = gen
+                s.phase = p
+                s.notice = Notice {
+                    tone: Tone.Warn
+                    title: "已暂停"
+                    detail: "倒计时已暂停，点击“继续”恢复计时。"
+                }
+            }
+        }
+        .Resume => {
+            let now = std.perf.now_ns()
+            let gen = s.tick_gen + 1
+            let next = resume_phase(s.phase, now, gen)
+            if next is .Some(p) {
+                s.tick_gen = gen
+                s.phase = p
+                let name = process_name_for(s.processes, s.selected_pid)
+                let summary = action_summary(s.mode, s.order, s.lock, s.selected_pid, name)
+                s.notice = Notice {
+                    tone: Tone.Info
+                    title: "倒计时进行中"
+                    detail: "结束后将执行：$summary。请保持本程序运行。"
+                }
+                cmds.after(std.time.millis(100), Msg.Tick { gen })
+            }
+        }
+        .Cancel => {
+            if is_locked(s) {
+                s.tick_gen += 1
+                s.phase = Phase.Idle
+                s.notice = Notice {
+                    tone: Tone.Info
+                    title: "已取消"
+                    detail: "倒计时已取消，未执行任何动作。"
+                }
+            }
+        }
+        .Tick { gen } => {
+            let now = std.perf.now_ns()
+            match tick_action(s.phase, gen, now) {
+                .Ignore => {}
+                .Reschedule => cmds.after(std.time.millis(100), Msg.Tick { gen })
+                .Fire => {
+                    s.tick_gen += 1
+                    s.phase = Phase.Finished
+                    let pid = s.selected_pid
+                    let name = process_name_for(s.processes, pid)
+                    let outcome = execute_plan(s.mode, s.order, s.lock, pid)
+                    s.notice = execution_notice(s.mode, s.order, pid, name, outcome.action_code, outcome.lock_code)
+                    if s.mode is .CloseProcess {
+                        refresh_processes(mut s)
+                    }
+                }
+            }
+        }
+        .HourChanged { text } => {
+            if !is_locked(s) {
+                prepare_edit(mut s)
+                s.hour = text
+            }
+        }
+        .MinuteChanged { text } => {
+            if !is_locked(s) {
+                prepare_edit(mut s)
+                s.minute = text
+            }
+        }
+        .SecondChanged { text } => {
+            if !is_locked(s) {
+                prepare_edit(mut s)
+                s.second = text
+            }
+        }
+        .SetMode { mode } => {
+            if !is_locked(s) {
+                prepare_edit(mut s)
+                s.mode = mode
+                if mode is .CloseProcess && s.processes.len() == 0 {
+                    refresh_processes(mut s)
+                }
+            }
+        }
+        .ToggleLock => {
+            if !is_locked(s) {
+                prepare_edit(mut s)
+                s.lock = !s.lock
+            }
+        }
+        .SetOrder { order } => {
+            if !is_locked(s) {
+                prepare_edit(mut s)
+                s.order = order
+            }
+        }
+        .Refresh => {
+            if !is_locked(s) {
+                prepare_edit(mut s)
+                refresh_processes(mut s)
+            }
+        }
+        .SelectProcess { pid } => {
+            if !is_locked(s) {
+                prepare_edit(mut s)
+                s.selected_pid = Option.Some(pid)
+            }
+        }
+    }
+}
+
+

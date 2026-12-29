@@ -9,3 +9,42 @@ pub extern service NativeSys {
     fn lock_workstation() -> i32 = "ct_lock_workstation"
     fn shutdown() -> i32 = "ct_shutdown"
 }
+
+pub fn load_processes() -> Vec<ProcessInfo> needs { NativeSys } {
+    let buf = Vec.filled<u8>(65536, 0u8)
+    let n = NativeSys.list_windows(mut buf)
+    if n <= 0 { return [] }
+    let len = n.to_u64()
+    if len > buf.len() { return [] }
+    let bytes = buf.view_of()
+    let text = std.text.from_utf8_slice(bytes[0..len]) ?? ""
+    parse_process_lines(text)
+}
+
+pub fn refresh_processes(mut s: State) needs { NativeSys } {
+    s.processes = load_processes()
+    s.selected_pid = refresh_selection(s.selected_pid, s.processes)
+}
+
+pub fn execute_plan(
+    mode: ActionMode,
+    order: ExecOrder,
+    lock: bool,
+    selected_pid: Option<u32>,
+) -> ActionOutcome needs { NativeSys } {
+    let steps = plan_steps(mode, order, lock, selected_pid)
+    let action_code: Option<i32> = Option.None
+    let lock_code: Option<i32> = Option.None
+    for step in steps {
+        let code = match step {
+            Step.Shutdown => NativeSys.shutdown()
+            Step.CloseProcess { pid } => NativeSys.close_process_tree(pid)
+            Step.Lock => NativeSys.lock_workstation()
+        }
+        match step {
+            Step.Lock => lock_code = Option.Some(code)
+            _ => action_code = Option.Some(code)
+        }
+    }
+    ActionOutcome { action_code, lock_code }
+}
