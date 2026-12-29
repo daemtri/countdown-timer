@@ -1,0 +1,185 @@
+namespace countdown_timer
+
+fn proc(pid: u32, name: str, title: str) -> ProcessInfo {
+    ProcessInfo { pid, name: name.clone(), title: title.clone() }
+}
+
+fn duration_ok(actual: DurationCheck, want_ns: u64) -> bool {
+    match actual {
+        .Ok { ns } => ns == want_ns
+        _ => false
+    }
+}
+
+test "validate_duration accepts normal and boundary values" {
+    assert duration_ok(validate_duration("0", "10", "0"), 600_000_000_000)
+    assert duration_ok(validate_duration("99", "59", "59"), 359_999_000_000_000)
+    assert duration_ok(validate_duration(" 2 ", " 3 ", " 4 "), 7_384_000_000_000)
+    assert duration_ok(validate_duration("", "", "5"), 5_000_000_000)
+}
+
+test "validate_duration rejects empty, non-numeric, out-of-range and zero" {
+    assert validate_duration("", "", "") == DurationCheck.Zero
+    assert validate_duration("0", "0", "0") == DurationCheck.Zero
+    assert validate_duration("1a", "0", "0") == DurationCheck.NotNumber
+    assert validate_duration("-1", "0", "0") == DurationCheck.NotNumber
+    assert validate_duration("999999999999999999999", "0", "0") == DurationCheck.NotNumber
+    assert validate_duration("100", "0", "0") == DurationCheck.HourRange
+    assert validate_duration("0", "60", "0") == DurationCheck.MinuteRange
+    assert validate_duration("0", "0", "60") == DurationCheck.SecondRange
+}
+
+test "duration_issue_text explains each failure" {
+    assert duration_issue_text(DurationCheck.Ok { ns: 1 }) == ""
+    assert duration_issue_text(DurationCheck.NotNumber).len() > 0
+    assert duration_issue_text(DurationCheck.HourRange).contains("小时")
+    assert duration_issue_text(DurationCheck.MinuteRange).contains("分钟")
+    assert duration_issue_text(DurationCheck.SecondRange).contains("秒")
+    assert duration_issue_text(DurationCheck.Zero).contains("大于 0")
+}
+
+test "duration_or_zero reads default fields and falls back to zero" {
+    assert duration_or_zero("0", "10", "0") == 600_000_000_000
+    assert duration_or_zero("bad", "10", "0") == 0
+    assert duration_or_zero("0", "0", "0") == 0
+}
+
+test "format_hms_ceil renders zero-padded clock and rounds up partial seconds" {
+    assert format_hms_ceil(0) == "00:00:00"
+    assert format_hms_ceil(1_000_000_000) == "00:00:01"
+    assert format_hms_ceil(1_000_000_001) == "00:00:02"
+    assert format_hms_ceil(3_600_000_000_000) == "01:00:00"
+    assert format_hms_ceil(3_599_900_000_000) == "01:00:00"
+    assert format_hms_ceil(359_999_000_000_000) == "99:59:59"
+}
+
+test "progress_permille tracks running, paused and finished phases" {
+    let idle = Phase.Idle
+    assert progress_permille(idle, 500) == 0
+    assert progress_permille(Phase.Finished, 500) == 1000
+
+    let running = Phase.Running { deadline_ns: 10_000, total_ns: 10_000, gen: 1 }
+    assert progress_permille(running, 0) == 0
+    assert progress_permille(running, 2_500) == 250
+    assert progress_permille(running, 5_000) == 500
+    assert progress_permille(running, 10_000) == 1000
+    assert progress_permille(running, 12_000) == 1000
+
+    let paused = Phase.Paused { remaining_ns: 2_500, total_ns: 10_000, gen: 1 }
+    assert progress_permille(paused, 99_999) == 750
+}
+
+test "parse_process_lines parses and dedups valid rows while skipping bad ones" {
+    // The Win32 shim sorts by process name before writing; the Blood parser preserves line order.
+    let text = "20\tnotepad.exe\t无标题 - 记事本\n10\tchrome.exe\tGoogle Chrome\n30\tchrome.exe\tSecond window\nbad\tx\ty\n10\tchrome.exe\tDuplicate\n"
+    let items = parse_process_lines(text)
+    assert items.len() == 3
+    assert items[0].pid == 20 && items[0].name == "notepad.exe" && items[0].title == "无标题 - 记事本"
+    assert items[1].pid == 10 && items[1].name == "chrome.exe" && items[1].title == "Google Chrome"
+    assert items[2].pid == 30 && items[2].name == "chrome.exe" && items[2].title == "Second window"
+}
+
+test "parse_process_lines trims, joins extra tabs and fills empty fields" {
+    let text = "\n 8 \t foo.exe \t Hello\tWorld \n7\t\t\n"
+    let items = parse_process_lines(text)
+    assert items.len() == 2
+    assert items[0].pid == 8 && items[0].name == "foo.exe" && items[0].title == "Hello World"
+    assert items[1].pid == 7 && items[1].name == "未知进程" && items[1].title == "(无标题窗口)"
+    assert parse_process_lines("").len() == 0
+}
+
+test "refresh_selection keeps an existing pid and drops a missing one" {
+    let items = [proc(10, "a.exe", "A"), proc(20, "b.exe", "B")]
+    assert refresh_selection(Option.Some(20), items) == Option.Some(20)
+    assert refresh_selection(Option.Some(30), items) == Option.None
+    assert refresh_selection(Option.None, items) == Option.None
+}
+
+test "process_name_for finds the selected target" {
+    let items = [proc(10, "a.exe", "A"), proc(20, "b.exe", "B")]
+    assert process_name_for(items, Option.Some(20)) == "b.exe"
+    assert process_name_for(items, Option.Some(99)) == ""
+    assert process_name_for(items, Option.None) == ""
+}
+
+test "plan_steps executes the configured order" {
+    let p: Option<u32> = Option.Some(1234u32)
+
+    let a = plan_steps(ActionMode.CloseProcess, ExecOrder.ActionFirst, true, p)
+    assert a.len() == 2 && a[0] == Step.CloseProcess { pid: 1234 } && a[1] == Step.Lock
+
+    let b = plan_steps(ActionMode.CloseProcess, ExecOrder.LockFirst, true, p)
+    assert b.len() == 2 && b[0] == Step.Lock && b[1] == Step.CloseProcess { pid: 1234 }
+
+    let c = plan_steps(ActionMode.Shutdown, ExecOrder.ActionFirst, false, Option.None)
+    assert c.len() == 1 && c[0] == Step.Shutdown
+
+    let d = plan_steps(ActionMode.Shutdown, ExecOrder.LockFirst, true, Option.None)
+    assert d.len() == 2 && d[0] == Step.Lock && d[1] == Step.Shutdown
+
+    let e = plan_steps(ActionMode.Shutdown, ExecOrder.ActionFirst, true, Option.None)
+    assert e.len() == 2 && e[0] == Step.Shutdown && e[1] == Step.Lock
+
+    let f = plan_steps(ActionMode.CloseProcess, ExecOrder.ActionFirst, true, Option.None)
+    assert f.len() == 1 && f[0] == Step.Lock
+}
+
+test "action_summary describes mode, target, lock and order" {
+    assert action_summary(ActionMode.Shutdown, ExecOrder.ActionFirst, true, Option.None, "") == "关机 → 锁屏"
+    assert action_summary(ActionMode.Shutdown, ExecOrder.LockFirst, true, Option.None, "") == "锁屏 → 关机"
+    assert action_summary(ActionMode.CloseProcess, ExecOrder.ActionFirst, true, Option.Some(42), "chrome.exe") == "关闭 chrome.exe (PID 42) → 锁屏"
+    assert action_summary(ActionMode.CloseProcess, ExecOrder.LockFirst, true, Option.Some(42), "chrome.exe") == "锁屏 → 关闭 chrome.exe (PID 42)"
+    assert action_summary(ActionMode.CloseProcess, ExecOrder.ActionFirst, false, Option.Some(42), "chrome.exe") == "关闭 chrome.exe (PID 42)"
+    assert action_summary(ActionMode.CloseProcess, ExecOrder.ActionFirst, false, Option.None, "") == "关闭进程（未选择）"
+    assert action_summary(ActionMode.CloseProcess, ExecOrder.ActionFirst, true, Option.Some(7), "") == "关闭进程 (PID 7) → 锁屏"
+}
+
+test "execution_notice reports success in action-first order" {
+    let n = execution_notice(ActionMode.CloseProcess, ExecOrder.ActionFirst, Option.Some(42), "chrome.exe", Option.Some(0), Option.Some(0))
+    assert n.tone == Tone.Ok
+    assert n.title == "执行完成"
+    assert n.detail == "已关闭 chrome.exe (PID 42)；已锁定屏幕"
+}
+
+test "execution_notice reports lock-first partial failure in order" {
+    let n = execution_notice(ActionMode.CloseProcess, ExecOrder.LockFirst, Option.Some(42), "chrome.exe", Option.Some(5), Option.Some(0))
+    assert n.tone == Tone.Danger
+    assert n.title == "部分步骤失败"
+    assert n.detail == "已锁定屏幕；关闭 chrome.exe (PID 42) 失败（错误码 5）"
+}
+
+test "execution_notice handles shutdown success, complete failure and empty plan" {
+    let ok = execution_notice(ActionMode.Shutdown, ExecOrder.ActionFirst, Option.None, "", Option.Some(0), Option.None)
+    assert ok.tone == Tone.Ok && ok.title == "执行完成" && ok.detail == "已请求关机"
+
+    let ok_lock_first = execution_notice(ActionMode.Shutdown, ExecOrder.LockFirst, Option.None, "", Option.Some(0), Option.Some(0))
+    assert ok_lock_first.detail == "已锁定屏幕；已请求关机"
+
+    let fail = execution_notice(ActionMode.Shutdown, ExecOrder.ActionFirst, Option.None, "", Option.Some(1314), Option.Some(5))
+    assert fail.tone == Tone.Danger && fail.title == "执行失败"
+    assert fail.detail == "关机失败（错误码 1314）；锁定屏幕失败（错误码 5）"
+
+    let empty = execution_notice(ActionMode.Shutdown, ExecOrder.ActionFirst, Option.None, "", Option.None, Option.None)
+    assert empty.tone == Tone.Info && empty.title == "未执行任何动作"
+}
+
+test "truncate_title trims and truncates by characters without splitting UTF-8" {
+    assert truncate_title("hello", 10) == "hello"
+    assert truncate_title("  hi  ", 5) == "hi"
+    assert truncate_title("abcde", 5) == "abcde"
+    assert truncate_title("hello world", 5) == "hello…"
+    assert truncate_title("这是一个很长的窗口标题", 4) == "这是一个…"
+    assert truncate_title("a😀b", 2) == "a😀…"
+    assert truncate_title("anything", 0) == ""
+}
+
+test "State.new starts idle with a 10 minute default and info notice" {
+    let s = State.new([])
+    assert s.hour == "0" && s.minute == "10" && s.second == "0"
+    assert s.phase == Phase.Idle
+    assert s.mode == ActionMode.Shutdown
+    assert s.order == ExecOrder.ActionFirst
+    assert !s.lock
+    assert s.selected_pid == Option.None
+    assert s.notice.tone == Tone.Info
+}

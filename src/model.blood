@@ -1,0 +1,89 @@
+namespace countdown_timer
+
+@derive(Copy, Eq, Show)
+pub enum Tone { Info, Ok, Warn, Danger }
+
+@derive(Copy, Eq, Show)
+pub enum ActionMode { Shutdown, CloseProcess }
+
+@derive(Copy, Eq, Show)
+pub enum ExecOrder { ActionFirst, LockFirst }
+
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    Idle
+    Running { deadline_ns: u64, total_ns: u64, gen: u64 }
+    Paused { remaining_ns: u64, total_ns: u64, gen: u64 }
+    Finished
+}
+
+@derive(Copy, Eq, Show)
+pub enum Step {
+    Shutdown
+    CloseProcess { pid: u32 }
+    Lock
+}
+
+@derive(Copy, Eq, Show)
+pub enum DurationCheck {
+    Ok { ns: u64 }
+    NotNumber
+    HourRange
+    MinuteRange
+    SecondRange
+    Zero
+}
+
+pub struct ProcessInfo {
+    pub pid: u32
+    pub name: str
+    pub title: str
+}
+
+pub struct Notice {
+    pub tone: Tone
+    pub title: str
+    pub detail: str
+}
+
+pub enum Msg {
+    Start
+    Pause
+    Resume
+    Cancel
+    Tick { gen: u64 }
+    HourChanged { text: str }
+    MinuteChanged { text: str }
+    SecondChanged { text: str }
+    SetMode { mode: ActionMode }
+    ToggleLock
+    SetOrder { order: ExecOrder }
+    Refresh
+    SelectProcess { pid: u32 }
+}
+
+pub struct State {
+    pub hour: str = "0"
+    pub minute: str = "10"
+    pub second: str = "0"
+    pub phase: Phase = Phase.Idle
+    pub tick_gen: u64 = 0
+    pub mode: ActionMode = ActionMode.Shutdown
+    pub order: ExecOrder = ExecOrder.ActionFirst
+    pub lock: bool = false
+    pub processes: Vec<ProcessInfo> = []
+    pub selected_pid: Option<u32> = Option.None
+    pub notice: Notice = Notice.def()
+}
+
+pub fn Notice.def() -> Notice {
+    Notice {
+        tone: Tone.Info
+        title: "准备就绪"
+        detail: "设置倒计时和动作后，点击“开始倒计时”。"
+    }
+}
+
+pub fn State.new(move processes: Vec<ProcessInfo>) -> State {
+    State { processes: move processes, notice: Notice.def() }
+}
