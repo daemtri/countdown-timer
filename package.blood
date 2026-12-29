@@ -10,7 +10,7 @@ Package {
         symbols: ["ct_*"]
         windows: Link {
             c_sources: ["src/sys_win.c"]
-            libs: ["user32", "dwmapi", "advapi32"]
+            libs: ["user32", "gdi32", "dwmapi", "advapi32"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     } }

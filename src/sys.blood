@@ -8,6 +8,7 @@ pub extern service NativeSys {
     fn close_process_tree(pid: u32) -> i32 = "ct_close_process_tree"
     fn lock_workstation() -> i32 = "ct_lock_workstation"
     fn shutdown() -> i32 = "ct_shutdown"
+    fn pick_window(mut buf: [u8]) -> i32 = "ct_pick_window"
 }
 
 pub fn load_processes() -> Vec<ProcessInfo> needs { NativeSys } {

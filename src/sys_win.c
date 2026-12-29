@@ -283,6 +283,380 @@ int ct_close_process_tree(DWORD pid) {
     return first_err;
 }
 
+// ---------------------------------------------------------------------------
+// Mouse window picker: a temporary topmost overlay lets the user click any
+// visible window to choose its process. Returns bytes written to buf
+// ("pid\tname\ttitle\n"), 0 when cancelled, or a negative Win32 error code.
+// ---------------------------------------------------------------------------
+
+#define CT_PICK_CLASS L"CountdownTimerWindowPicker"
+#define CT_PICK_DIM_CLASS L"CountdownTimerWindowPickerDim"
+#define CT_PICK_VISUAL_CLASS L"CountdownTimerWindowPickerVisual"
+#define CT_PICK_KEY RGB(255, 0, 255)
+#define CT_PICK_MAX_HIDDEN 16
+
+typedef struct {
+    HWND overlay; // catcher: nearly invisible layered window that receives mouse input
+    HWND dimmer;
+    HWND visual;
+    HWND target;
+    RECT target_rect;
+    int has_target;
+    HWND hidden[CT_PICK_MAX_HIDDEN];
+    int hidden_count;
+    int result; // 1 = picked, 2 = cancelled
+    int loop_started;
+    DWORD picked_pid;
+    wchar_t picked_title[CT_TITLE_CHARS];
+    wchar_t target_title[CT_TITLE_CHARS];
+    HBRUSH key_brush;
+    HBRUSH border_brush;
+    HBRUSH panel_brush;
+    HFONT font_big;
+    HFONT font_small;
+    int vx, vy, vw, vh;
+} CtPicker;
+
+static CtPicker g_pick;
+
+static HWND ct_pick_target_at(POINT pt, HWND overlay) {
+    HWND h = GetTopWindow(NULL);
+    while (h) {
+        HWND next = GetWindow(h, GW_HWNDNEXT);
+        if (h != overlay) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(h, &pid);
+            if (pid != 0 && pid != GetCurrentProcessId() && IsWindowVisible(h)) {
+                int ok = 1;
+                int cloaked = 0;
+                if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) {
+                    ok = 0;
+                }
+                if (ok) {
+                    wchar_t cls[128];
+                    if (GetClassNameW(h, cls, 128) > 0 && ct_is_shell_class(cls)) ok = 0;
+                }
+                if (ok) {
+                    wchar_t title[4];
+                    if (GetWindowTextW(h, title, 2) <= 0) ok = 0;
+                }
+                if (ok) {
+                    RECT rc;
+                    if (!GetWindowRect(h, &rc)) {
+                        ok = 0;
+                    } else if (rc.right - rc.left < 8 || rc.bottom - rc.top < 8) {
+                        ok = 0;
+                    } else if (pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom) {
+                        return h;
+                    }
+                }
+            }
+        }
+        h = next;
+    }
+    return NULL;
+}
+
+static void ct_pick_update(POINT screen_pt) {
+    HWND target = ct_pick_target_at(screen_pt, g_pick.overlay);
+    if (target == g_pick.target) return;
+    g_pick.target = target;
+    g_pick.has_target = target != NULL;
+    if (target) {
+        GetWindowRect(target, &g_pick.target_rect);
+        GetWindowTextW(target, g_pick.target_title, CT_TITLE_CHARS);
+        g_pick.target_title[CT_TITLE_CHARS - 1] = L'\0';
+    } else {
+        g_pick.target_title[0] = L'\0';
+    }
+    if (g_pick.visual) InvalidateRect(g_pick.visual, NULL, FALSE);
+}
+
+static void ct_pick_finish(HWND catcher, int result) {
+    g_pick.result = result;
+    KillTimer(catcher, 1);
+    if (g_pick.visual) {
+        DestroyWindow(g_pick.visual);
+        g_pick.visual = NULL;
+    }
+    if (g_pick.dimmer) {
+        DestroyWindow(g_pick.dimmer);
+        g_pick.dimmer = NULL;
+    }
+    DestroyWindow(catcher);
+}
+
+static void ct_pick_paint(HDC dc) {
+    RECT full = { 0, 0, g_pick.vw, g_pick.vh };
+    FillRect(dc, &full, g_pick.key_brush);
+    if (g_pick.has_target) {
+        RECT r;
+        r.left = g_pick.target_rect.left - g_pick.vx - 3;
+        r.top = g_pick.target_rect.top - g_pick.vy - 3;
+        r.right = g_pick.target_rect.right - g_pick.vx + 3;
+        r.bottom = g_pick.target_rect.bottom - g_pick.vy + 3;
+        const int bw = 4;
+        RECT top = { r.left, r.top, r.right, r.top + bw };
+        RECT bottom = { r.left, r.bottom - bw, r.right, r.bottom };
+        RECT left = { r.left, r.top, r.left + bw, r.bottom };
+        RECT right = { r.right - bw, r.top, r.right, r.bottom };
+        FillRect(dc, &top, g_pick.border_brush);
+        FillRect(dc, &bottom, g_pick.border_brush);
+        FillRect(dc, &left, g_pick.border_brush);
+        FillRect(dc, &right, g_pick.border_brush);
+    }
+    int panel_w = 760;
+    if (panel_w > g_pick.vw - 32) panel_w = g_pick.vw - 32;
+    if (panel_w < 240) panel_w = 240;
+    const int panel_h = 90;
+    int px = (g_pick.vw - panel_w) / 2;
+    if (px < 16) px = 16;
+    const int py = 32;
+    RECT panel = { px, py, px + panel_w, py + panel_h };
+    FillRect(dc, &panel, g_pick.panel_brush);
+    RECT bar = { px, py, px + 6, py + panel_h };
+    FillRect(dc, &bar, g_pick.border_brush);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(243, 246, 251));
+    SelectObject(dc, g_pick.font_big);
+    RECT t1 = { px + 22, py + 10, px + panel_w - 16, py + 42 };
+    DrawTextW(dc, L"点击鼠标左键选择目标窗口，右键或 Esc 取消", -1, &t1,
+              DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    SetTextColor(dc, RGB(148, 163, 184));
+    SelectObject(dc, g_pick.font_small);
+    wchar_t line2[CT_TITLE_CHARS + 32];
+    if (g_pick.has_target) {
+        swprintf(line2, CT_TITLE_CHARS + 32, L"目标：%ls", g_pick.target_title);
+    } else {
+        swprintf(line2, CT_TITLE_CHARS + 32, L"将鼠标移到任意可见窗口上");
+    }
+    RECT t2 = { px + 22, py + 48, px + panel_w - 16, py + 80 };
+    DrawTextW(dc, line2, -1, &t2, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+}
+
+static LRESULT CALLBACK ct_picker_visual_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_NCHITTEST:
+            return HTTRANSPARENT;
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(hwnd, &ps);
+            ct_pick_paint(dc);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static LRESULT CALLBACK ct_picker_dimmer_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static LRESULT CALLBACK ct_picker_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            BeginPaint(hwnd, &ps);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_TIMER: {
+            if (GetAsyncKeyState(VK_ESCAPE) & 0x8000) {
+                ct_pick_finish(hwnd, 2);
+                return 0;
+            }
+            POINT sp;
+            if (GetCursorPos(&sp)) ct_pick_update(sp);
+            return 0;
+        }
+        case WM_MOUSEMOVE: {
+            POINT sp = { (short)LOWORD(lp), (short)HIWORD(lp) };
+            ClientToScreen(hwnd, &sp);
+            ct_pick_update(sp);
+            return 0;
+        }
+        case WM_LBUTTONUP: {
+            POINT sp = { (short)LOWORD(lp), (short)HIWORD(lp) };
+            ClientToScreen(hwnd, &sp);
+            HWND target = ct_pick_target_at(sp, hwnd);
+            if (target) {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(target, &pid);
+                if (pid != 0 && pid != GetCurrentProcessId()) {
+                    g_pick.picked_pid = pid;
+                    GetWindowTextW(target, g_pick.picked_title, CT_TITLE_CHARS);
+                    g_pick.picked_title[CT_TITLE_CHARS - 1] = L'\0';
+                    ct_pick_finish(hwnd, 1);
+                }
+            }
+            return 0;
+        }
+        case WM_RBUTTONUP:
+            ct_pick_finish(hwnd, 2);
+            return 0;
+        case WM_KEYDOWN:
+            if (wp == VK_ESCAPE) ct_pick_finish(hwnd, 2);
+            return 0;
+        case WM_SETCURSOR:
+            SetCursor(LoadCursorW(NULL, IDC_CROSS));
+            return TRUE;
+        case WM_DESTROY:
+            if (g_pick.loop_started) PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static void ct_pick_hide_own(CtPicker *p) {
+    p->hidden_count = 0;
+    HWND h = GetTopWindow(NULL);
+    while (h && p->hidden_count < CT_PICK_MAX_HIDDEN) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid == GetCurrentProcessId() && IsWindowVisible(h)) {
+            p->hidden[p->hidden_count++] = h;
+        }
+        h = GetWindow(h, GW_HWNDNEXT);
+    }
+    for (int i = 0; i < p->hidden_count; i++) {
+        ShowWindow(p->hidden[i], SW_HIDE);
+    }
+}
+
+static void ct_pick_restore_own(CtPicker *p) {
+    for (int i = 0; i < p->hidden_count; i++) {
+        ShowWindow(p->hidden[i], SW_SHOW);
+    }
+    if (p->hidden_count > 0) {
+        SetForegroundWindow(p->hidden[0]);
+    }
+}
+
+static void ct_pick_cleanup_resources(void) {
+    if (g_pick.font_big) { DeleteObject(g_pick.font_big); g_pick.font_big = NULL; }
+    if (g_pick.font_small) { DeleteObject(g_pick.font_small); g_pick.font_small = NULL; }
+    if (g_pick.key_brush) { DeleteObject(g_pick.key_brush); g_pick.key_brush = NULL; }
+    if (g_pick.border_brush) { DeleteObject(g_pick.border_brush); g_pick.border_brush = NULL; }
+    if (g_pick.panel_brush) { DeleteObject(g_pick.panel_brush); g_pick.panel_brush = NULL; }
+}
+
+int ct_pick_window(char *buf, size_t cap) {
+    if (!buf || cap == 0) return -(int)ERROR_INVALID_PARAMETER;
+    buf[0] = '\0';
+    memset(&g_pick, 0, sizeof(g_pick));
+    g_pick.vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    g_pick.vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    g_pick.vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    g_pick.vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if (g_pick.vw <= 0 || g_pick.vh <= 0) return -(int)ERROR_INVALID_DATA;
+
+    ct_pick_hide_own(&g_pick);
+
+    HINSTANCE inst = GetModuleHandleW(NULL);
+    WNDCLASSW wc;
+
+    ZeroMemory(&wc, sizeof(wc));
+    wc.lpfnWndProc = ct_picker_proc;
+    wc.hInstance = inst;
+    wc.lpszClassName = CT_PICK_CLASS;
+    wc.hCursor = LoadCursorW(NULL, IDC_CROSS);
+    RegisterClassW(&wc);
+
+    ZeroMemory(&wc, sizeof(wc));
+    wc.lpfnWndProc = ct_picker_dimmer_proc;
+    wc.hInstance = inst;
+    wc.lpszClassName = CT_PICK_DIM_CLASS;
+    wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+    RegisterClassW(&wc);
+
+    ZeroMemory(&wc, sizeof(wc));
+    wc.lpfnWndProc = ct_picker_visual_proc;
+    wc.hInstance = inst;
+    wc.lpszClassName = CT_PICK_VISUAL_CLASS;
+    RegisterClassW(&wc);
+
+    g_pick.key_brush = CreateSolidBrush(CT_PICK_KEY);
+    g_pick.border_brush = CreateSolidBrush(RGB(76, 141, 255));
+    g_pick.panel_brush = CreateSolidBrush(RGB(13, 18, 28));
+    g_pick.font_big = CreateFontW(-24, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                  OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                  DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
+    g_pick.font_small = CreateFontW(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                    OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                    DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
+
+    HWND catcher = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, CT_PICK_CLASS, L"",
+                                   WS_POPUP, g_pick.vx, g_pick.vy, g_pick.vw, g_pick.vh, NULL, NULL, inst, NULL);
+    HWND dimmer = NULL;
+    HWND visual = NULL;
+    if (catcher) {
+        SetLayeredWindowAttributes(catcher, 0, 1, LWA_ALPHA);
+        dimmer = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                                 CT_PICK_DIM_CLASS, L"", WS_POPUP, g_pick.vx, g_pick.vy, g_pick.vw, g_pick.vh,
+                                 NULL, NULL, inst, NULL);
+        if (dimmer) SetLayeredWindowAttributes(dimmer, 0, 72, LWA_ALPHA);
+        visual = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                                 CT_PICK_VISUAL_CLASS, L"", WS_POPUP, g_pick.vx, g_pick.vy, g_pick.vw, g_pick.vh,
+                                 NULL, NULL, inst, NULL);
+        if (visual) SetLayeredWindowAttributes(visual, CT_PICK_KEY, 255, LWA_COLORKEY);
+    }
+    if (!catcher || !dimmer || !visual) {
+        int err = (int)GetLastError();
+        if (visual) DestroyWindow(visual);
+        if (dimmer) DestroyWindow(dimmer);
+        if (catcher) DestroyWindow(catcher);
+        ct_pick_cleanup_resources();
+        ct_pick_restore_own(&g_pick);
+        return -(err != 0 ? err : 1);
+    }
+
+    g_pick.overlay = catcher;
+    g_pick.dimmer = dimmer;
+    g_pick.visual = visual;
+    ShowWindow(catcher, SW_SHOW);
+    ShowWindow(dimmer, SW_SHOWNOACTIVATE);
+    ShowWindow(visual, SW_SHOWNOACTIVATE);
+    UpdateWindow(visual);
+    SetForegroundWindow(catcher);
+    SetFocus(catcher);
+    SetTimer(catcher, 1, 30, NULL);
+
+    g_pick.loop_started = 1;
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    ct_pick_cleanup_resources();
+    g_pick.overlay = NULL;
+    g_pick.dimmer = NULL;
+    g_pick.visual = NULL;
+    ct_pick_restore_own(&g_pick);
+
+    if (g_pick.result != 1) return 0;
+
+    char name[CT_NAME_CHARS * 4];
+    char title[CT_TITLE_CHARS * 4];
+    ct_process_name(g_pick.picked_pid, name, (int)sizeof(name));
+    ct_utf8(g_pick.picked_title, CT_TITLE_CHARS - 1, title, (int)sizeof(title));
+    ct_sanitize(name);
+    ct_sanitize(title);
+    ct_trim(name);
+    ct_trim(title);
+    if (name[0] == '\0') snprintf(name, sizeof(name), "未知进程");
+    if (title[0] == '\0') snprintf(title, sizeof(title), "(无标题窗口)");
+    int n = snprintf(buf, cap, "%lu\t%s\t%s\n", (unsigned long)g_pick.picked_pid, name, title);
+    if (n <= 0 || (size_t)n >= cap) return -(int)ERROR_INSUFFICIENT_BUFFER;
+    return n;
+}
+
 static int ct_enable_shutdown_privilege(void) {
     HANDLE token = NULL;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) {

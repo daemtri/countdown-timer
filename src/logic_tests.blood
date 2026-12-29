@@ -88,6 +88,13 @@ test "parse_process_lines trims, joins extra tabs and fills empty fields" {
     assert parse_process_lines("").len() == 0
 }
 
+test "parse_process_lines accepts a single mouse-picked window line" {
+    let items = parse_process_lines("42\tchrome.exe\tGoogle Chrome\n")
+    assert items.len() == 1 && items[0].pid == 42 && items[0].name == "chrome.exe" && items[0].title == "Google Chrome"
+    let no_newline = parse_process_lines("43\tnotepad.exe\t无标题 - 记事本")
+    assert no_newline.len() == 1 && no_newline[0].pid == 43 && no_newline[0].title == "无标题 - 记事本"
+}
+
 test "refresh_selection keeps an existing pid and drops a missing one" {
     let items = [proc(10, "a.exe", "A"), proc(20, "b.exe", "B")]
     assert refresh_selection(Option.Some(20), items) == Option.Some(20)

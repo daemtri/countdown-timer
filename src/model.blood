@@ -68,6 +68,7 @@ pub enum Msg {
     ToggleLock
     SetOrder { order: ExecOrder }
     Refresh
+    PickWindow
     SelectProcess { pid: u32 }
 }
 

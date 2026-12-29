@@ -524,7 +524,10 @@ fn draw_action_card(s: State, mut v: ui.View<Msg>) {
                         "选择目标进程 · 共 ${s.processes.len()} 个"
                     }
                     v.text("proc_label", proc_label, label_st)
-                    ct_button(mut v, "refresh", "刷新", .Hug, 28.0, BtnKind.Secondary, locked, Msg.Refresh)
+                    v.row("proc_buttons", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+                        ct_button(mut v, "pick_window", "鼠标选窗口", .Hug, 28.0, BtnKind.Secondary, locked, Msg.PickWindow)
+                        ct_button(mut v, "refresh", "刷新", .Hug, 28.0, BtnKind.Secondary, locked, Msg.Refresh)
+                    })
                 })
                 draw_process_panel(s, mut v, locked)
             })
@@ -885,6 +888,53 @@ pub fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Nativ
             if !is_locked(s) {
                 prepare_edit(mut s)
                 refresh_processes(mut s)
+            }
+        }
+        .PickWindow => {
+            if !is_locked(s) {
+                prepare_edit(mut s)
+                let buf = Vec.filled<u8>(2048, 0u8)
+                let n = NativeSys.pick_window(mut buf)
+                if n > 0 {
+                    let len = n.to_u64()
+                    if len > buf.len() {
+                        s.notice = Notice { tone: Tone.Danger, title: "无法选择窗口", detail: "窗口信息过长，请从列表中直接选择。" }
+                    } else {
+                        let bytes = buf.view_of()
+                        let text = std.text.from_utf8_slice(bytes[0..len]) ?? ""
+                        let items = parse_process_lines(text)
+                        if items.len() > 0 {
+                            let picked_pid = items[0].pid
+                            refresh_processes(mut s)
+                            s.selected_pid = refresh_selection(Option.Some(picked_pid), s.processes)
+                            if s.selected_pid is .Some(pid) {
+                                let name = process_name_for(s.processes, Option.Some(pid))
+                                s.notice = Notice {
+                                    tone: Tone.Info
+                                    title: "已选择目标进程"
+                                    detail: "目标：$name（PID $pid）。设置时长后点击“开始倒计时”。"
+                                }
+                            } else {
+                                s.notice = Notice {
+                                    tone: Tone.Warn
+                                    title: "窗口已变化"
+                                    detail: "所选窗口对应的进程已不在列表中，请重新选择。"
+                                }
+                            }
+                        } else {
+                            s.notice = Notice { tone: Tone.Danger, title: "无法选择窗口", detail: "读取所选窗口信息失败，请重试。" }
+                        }
+                    }
+                } else if n == 0 {
+                    s.notice = Notice { tone: Tone.Info, title: "已取消选择", detail: "未更改目标进程。" }
+                } else {
+                    let code = 0 - n
+                    s.notice = Notice {
+                        tone: Tone.Danger
+                        title: "无法选择窗口"
+                        detail: "调用窗口选择器失败（错误码 $code）。"
+                    }
+                }
             }
         }
         .SelectProcess { pid } => {
