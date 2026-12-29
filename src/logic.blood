@@ -201,7 +201,8 @@ pub fn plan_steps(mode: ActionMode, order: ExecOrder, lock: bool, selected_pid: 
         .CloseProcess => Step.CloseProcess { pid: selected_pid ?? 0u32 }
     }
     let has_action = mode is .Shutdown || selected_pid is .Some(_)
-    if lock {
+    let use_lock = lock && mode is .CloseProcess
+    if use_lock {
         if order is .LockFirst {
             steps.push(Step.Lock)
             if has_action { steps.push(action) }
@@ -230,7 +231,7 @@ pub fn action_summary(mode: ActionMode, order: ExecOrder, lock: bool, selected_p
             }
         }
     }
-    if lock {
+    if lock && mode is .CloseProcess {
         if order is .LockFirst {
             "锁屏 → $action_text"
         } else {
@@ -282,8 +283,10 @@ pub fn execution_notice(
     action_code: Option<i32>,
     lock_code: Option<i32>,
 ) -> Notice {
+    // Lock screen belongs to close-process mode only.
+    let active_lock: Option<i32> = if mode is .Shutdown { Option.None } else { lock_code }
     let action_attempted = action_code is .Some(_)
-    let lock_attempted = lock_code is .Some(_)
+    let lock_attempted = active_lock is .Some(_)
     if !action_attempted && !lock_attempted {
         return Notice { tone: Tone.Info, title: "未执行任何动作", detail: "没有配置可执行的步骤。" }
     }
@@ -292,18 +295,18 @@ pub fn execution_notice(
         .Some(c) => c == 0
         .None => false
     }
-    let lock_ok = match lock_code {
+    let lock_ok = match active_lock {
         .Some(c) => c == 0
         .None => false
     }
 
     let parts: Vec<str> = []
     if order is .LockFirst {
-        if lock_code is .Some(c) { parts.push(step_lock_text(c)) }
+        if active_lock is .Some(c) { parts.push(step_lock_text(c)) }
         if action_code is .Some(c) { parts.push(step_action_text(mode, pid, target_name, c)) }
     } else {
         if action_code is .Some(c) { parts.push(step_action_text(mode, pid, target_name, c)) }
-        if lock_code is .Some(c) { parts.push(step_lock_text(c)) }
+        if active_lock is .Some(c) { parts.push(step_lock_text(c)) }
     }
     let detail = std.text.join(parts, "；")
     let all_ok = (!action_attempted || action_ok) && (!lock_attempted || lock_ok)

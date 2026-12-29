@@ -528,6 +528,7 @@ fn draw_action_card(s: State, mut v: ui.View<Msg>) {
                 })
                 draw_process_panel(s, mut v, locked)
             })
+            draw_lock_controls(s, mut v, locked, label_st)
         } else {
             let warn_st = v.style(ui.Style {
                 bg: .Some(ui.Color.over_srgb(c(0x0D121C), c(0xFBBF24), 0.10))
@@ -556,72 +557,76 @@ fn draw_action_card(s: State, mut v: ui.View<Msg>) {
             })
         }
 
-        let lock_row_st = v.style(ui.Style {
-            pad: ui.Insets.xy(6.0, 6.0)
-            radius: 8.0
-            hover_bg: .Some(c(0x182131))
-            pressed_bg: .Some(c(0x101724))
-            opacity: if locked { 0.55 } else { 1.0 }
-        })
-        v.row("lock_row", ui.Box {
-            w: .Fill
-            h: .Hug
-            gap: 10.0
-            align: .Center
-            style: lock_row_st
-        }, |mut v| {
-            if !locked { v.on_click(Msg.ToggleLock) }
-            let box_st = v.style(ui.Style {
-                bg: .Some(if s.lock { c(0x2F6FED) } else { c(0x0D121C) })
-                border_w: 1.5
-                border: .Some(if s.lock { c(0x8AB6FF) } else { c(0x4B5A72) })
-                radius: 5.0
-            })
-            v.col("check_box", ui.Box {
-                w: .Fixed { pt: 18.0 }
-                h: .Fixed { pt: 18.0 }
-                style: box_st
-                align: .Center
-                justify: .Center
-            }, |mut v| {
-                if s.lock {
-                    let mark_st = v.style(ui.Style {
-                        font: ui.Font.sized(12.0, ui.FACE_BOLD)
-                        color: .Some(c(0xFFFFFF))
-                    })
-                    v.text("check_mark", "✓", mark_st)
-                }
-            })
-            let lock_label_st = v.style(ui.Style {
-                font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
-                color: .Some(c(0xF3F6FB))
-            })
-            v.text("lock_label", "同时锁屏", lock_label_st)
-            v.spacer("lock_gap", .Fill, .Fixed { pt: 1.0 })
-            let lock_state_st = v.style(ui.Style {
-                font: ui.Font.sized(11.0, ui.FACE_MEDIUM)
-                color: .Some(if s.lock { c(0x8AB6FF) } else { c(0x64748B) })
-            })
-            v.text("lock_state", if s.lock { "已启用" } else { "未启用" }, lock_state_st)
-        })
-
-        if s.lock {
-            v.col("order_block", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }, |mut v| {
-                v.text("order_label", "执行顺序", label_st)
-                segmented2(
-                    mut v,
-                    "order_seg",
-                    "先动作，再锁屏",
-                    "先锁屏，再动作",
-                    if s.order is .ActionFirst { 0 } else { 1 },
-                    372.0,
-                    locked,
-                    Msg.SetOrder { order: ExecOrder.ActionFirst },
-                    Msg.SetOrder { order: ExecOrder.LockFirst },
-                )
-            })
-        }
     })
+}
+
+/// Lock-screen checkbox and execution order live inside the close-process mode only.
+fn draw_lock_controls(s: State, mut v: ui.View<Msg>, locked: bool, label_st: ui.StyleId) {
+    let lock_row_st = v.style(ui.Style {
+        pad: ui.Insets.xy(6.0, 6.0)
+        radius: 8.0
+        hover_bg: .Some(c(0x182131))
+        pressed_bg: .Some(c(0x101724))
+        opacity: if locked { 0.55 } else { 1.0 }
+    })
+    v.row("lock_row", ui.Box {
+        w: .Fill
+        h: .Hug
+        gap: 10.0
+        align: .Center
+        style: lock_row_st
+    }, |mut v| {
+        if !locked { v.on_click(Msg.ToggleLock) }
+        let box_st = v.style(ui.Style {
+            bg: .Some(if s.lock { c(0x2F6FED) } else { c(0x0D121C) })
+            border_w: 1.5
+            border: .Some(if s.lock { c(0x8AB6FF) } else { c(0x4B5A72) })
+            radius: 5.0
+        })
+        v.col("check_box", ui.Box {
+            w: .Fixed { pt: 18.0 }
+            h: .Fixed { pt: 18.0 }
+            style: box_st
+            align: .Center
+            justify: .Center
+        }, |mut v| {
+            if s.lock {
+                let mark_st = v.style(ui.Style {
+                    font: ui.Font.sized(12.0, ui.FACE_BOLD)
+                    color: .Some(c(0xFFFFFF))
+                })
+                v.text("check_mark", "✓", mark_st)
+            }
+        })
+        let lock_label_st = v.style(ui.Style {
+            font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
+            color: .Some(c(0xF3F6FB))
+        })
+        v.text("lock_label", "同时锁屏", lock_label_st)
+        v.spacer("lock_gap", .Fill, .Fixed { pt: 1.0 })
+        let lock_state_st = v.style(ui.Style {
+            font: ui.Font.sized(11.0, ui.FACE_MEDIUM)
+            color: .Some(if s.lock { c(0x8AB6FF) } else { c(0x64748B) })
+        })
+        v.text("lock_state", if s.lock { "已启用" } else { "未启用" }, lock_state_st)
+    })
+
+    if s.lock {
+        v.col("order_block", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }, |mut v| {
+            v.text("order_label", "执行顺序", label_st)
+            segmented2(
+                mut v,
+                "order_seg",
+                "先动作，再锁屏",
+                "先锁屏，再动作",
+                if s.order is .ActionFirst { 0 } else { 1 },
+                372.0,
+                locked,
+                Msg.SetOrder { order: ExecOrder.ActionFirst },
+                Msg.SetOrder { order: ExecOrder.LockFirst },
+            )
+        })
+    }
 }
 
 fn draw_notice(s: State, mut v: ui.View<Msg>) {

@@ -114,19 +114,20 @@ test "plan_steps executes the configured order" {
     let c = plan_steps(ActionMode.Shutdown, ExecOrder.ActionFirst, false, Option.None)
     assert c.len() == 1 && c[0] == Step.Shutdown
 
+    // Lock screen is only part of the close-process mode; shutdown ignores it.
     let d = plan_steps(ActionMode.Shutdown, ExecOrder.LockFirst, true, Option.None)
-    assert d.len() == 2 && d[0] == Step.Lock && d[1] == Step.Shutdown
+    assert d.len() == 1 && d[0] == Step.Shutdown
 
     let e = plan_steps(ActionMode.Shutdown, ExecOrder.ActionFirst, true, Option.None)
-    assert e.len() == 2 && e[0] == Step.Shutdown && e[1] == Step.Lock
+    assert e.len() == 1 && e[0] == Step.Shutdown
 
     let f = plan_steps(ActionMode.CloseProcess, ExecOrder.ActionFirst, true, Option.None)
     assert f.len() == 1 && f[0] == Step.Lock
 }
 
 test "action_summary describes mode, target, lock and order" {
-    assert action_summary(ActionMode.Shutdown, ExecOrder.ActionFirst, true, Option.None, "") == "关机 → 锁屏"
-    assert action_summary(ActionMode.Shutdown, ExecOrder.LockFirst, true, Option.None, "") == "锁屏 → 关机"
+    assert action_summary(ActionMode.Shutdown, ExecOrder.ActionFirst, true, Option.None, "") == "关机"
+    assert action_summary(ActionMode.Shutdown, ExecOrder.LockFirst, true, Option.None, "") == "关机"
     assert action_summary(ActionMode.CloseProcess, ExecOrder.ActionFirst, true, Option.Some(42), "chrome.exe") == "关闭 chrome.exe (PID 42) → 锁屏"
     assert action_summary(ActionMode.CloseProcess, ExecOrder.LockFirst, true, Option.Some(42), "chrome.exe") == "锁屏 → 关闭 chrome.exe (PID 42)"
     assert action_summary(ActionMode.CloseProcess, ExecOrder.ActionFirst, false, Option.Some(42), "chrome.exe") == "关闭 chrome.exe (PID 42)"
@@ -152,12 +153,13 @@ test "execution_notice handles shutdown success, complete failure and empty plan
     let ok = execution_notice(ActionMode.Shutdown, ExecOrder.ActionFirst, Option.None, "", Option.Some(0), Option.None)
     assert ok.tone == Tone.Ok && ok.title == "执行完成" && ok.detail == "已请求关机"
 
-    let ok_lock_first = execution_notice(ActionMode.Shutdown, ExecOrder.LockFirst, Option.None, "", Option.Some(0), Option.Some(0))
-    assert ok_lock_first.detail == "已锁定屏幕；已请求关机"
+    // Shutdown never reports lock-screen steps even if stale lock codes are supplied.
+    let ok_with_lock = execution_notice(ActionMode.Shutdown, ExecOrder.LockFirst, Option.None, "", Option.Some(0), Option.Some(0))
+    assert ok_with_lock.detail == "已请求关机"
 
     let fail = execution_notice(ActionMode.Shutdown, ExecOrder.ActionFirst, Option.None, "", Option.Some(1314), Option.Some(5))
     assert fail.tone == Tone.Danger && fail.title == "执行失败"
-    assert fail.detail == "关机失败（错误码 1314）；锁定屏幕失败（错误码 5）"
+    assert fail.detail == "关机失败（错误码 1314）"
 
     let empty = execution_notice(ActionMode.Shutdown, ExecOrder.ActionFirst, Option.None, "", Option.None, Option.None)
     assert empty.tone == Tone.Info && empty.title == "未执行任何动作"
