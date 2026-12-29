@@ -1,0 +1,11 @@
+namespace countdown_timer
+
+/// Win32 bridge implemented in `src/sys_win.c`.
+/// Every operation returns 0 on success, otherwise a Win32 error code.
+/// `list_windows` returns the number of UTF-8 bytes written.
+pub extern service NativeSys {
+    fn list_windows(mut buf: [u8]) -> i32 = "ct_list_windows"
+    fn close_process_tree(pid: u32) -> i32 = "ct_close_process_tree"
+    fn lock_workstation() -> i32 = "ct_lock_workstation"
+    fn shutdown() -> i32 = "ct_shutdown"
+}

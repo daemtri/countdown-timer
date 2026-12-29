@@ -1,0 +1,15 @@
+namespace countdown_timer
+
+@derive(Copy, Eq) pub enum Msg { Noop }
+
+fn draw(n: u64, mut v: ui.View<Msg>) {
+    v.text("probe", "倒计时助手 ${n}", ui.StyleId.none())
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, NativeSys } {
+        let buf = Vec.filled<u8>(1024, 0u8)
+        let n = NativeSys.list_windows(mut buf)
+        ui.app.run("倒计时助手", 760.0, 660.0, n.to_u64(), draw, |mut _s, move _m, mut _cmds| {})
+    }
+}
