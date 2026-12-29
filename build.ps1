@@ -21,6 +21,18 @@ if (-not (Test-Path $wrapperExe) -or (Get-Item $wrapperSrc).LastWriteTimeUtc -gt
 }
 $env:BLOOD_CC = $wrapperExe
 
+# Build the post-link resource tool that embeds assets\app.ico into the exe.
+$embedSrc = Join-Path $root 'tools\embed_icon.c'
+$embedExe = Join-Path $root 'tools\embed_icon.exe'
+$iconPath = Join-Path $root 'assets\app.ico'
+if (-not (Test-Path $iconPath)) {
+    throw 'assets\app.ico not found.'
+}
+if (-not (Test-Path $embedExe) -or (Get-Item $embedSrc).LastWriteTimeUtc -gt (Get-Item $embedExe).LastWriteTimeUtc) {
+    & $clang.Source $embedSrc -o $embedExe
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to build the icon embedding tool.' }
+}
+
 function Invoke-Blood {
     param([string[]]$BloodArgs)
     & blood @BloodArgs
@@ -38,9 +50,10 @@ if ($Test) {
 Invoke-Blood @('build')
 $out = Join-Path $root 'countdown_timer.exe'
 $final = Join-Path $root 'countdown-timer.exe'
-if (Test-Path $out) {
-    Copy-Item -Force $out $final
-    Write-Host "Built: $final"
-} else {
-    Write-Host 'Build finished, but countdown_timer.exe was not found.'
+if (-not (Test-Path $out)) {
+    throw 'blood build succeeded but countdown_timer.exe was not found.'
 }
+& $embedExe $out $iconPath
+if ($LASTEXITCODE -ne 0) { throw 'Failed to embed the application icon.' }
+Copy-Item -Force $out $final
+Write-Host "Built: $final"

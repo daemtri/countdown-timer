@@ -2,6 +2,7 @@ namespace countdown_timer
 
 pub fn main() -> u8 {
     provide { ui.WindowHost, NativeSys } {
+        NativeSys.apply_icon_async()
         let processes = load_processes()
         let state = State.new(move processes)
         ui.app.run(

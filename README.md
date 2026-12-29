@@ -1,5 +1,7 @@
 # 倒计时助手（countdown_timer）
 
+<img src="assets/app-icon.png" width="128" alt="应用图标">
+
 使用 Blood 语言（`ui` / `ui.app` 原生 GPU 界面）实现的 Windows 桌面倒计时工具。倒计时归零后可按配置顺序执行：
 
 - **关机**：请求关闭计算机并切断电源。
@@ -29,7 +31,8 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 1. 编译 `tools/blood-cc.c` 为兼容包装器，把 `ui` 包请求的 `-std=c23` 改写为 `-std=c2x`（本机 Clang 17 不识别 `c23` 别名）。
 2. 设置 `BLOOD_CC` 并执行 `blood build`。
-3. 复制生成 `countdown-timer.exe` 到项目根目录。
+3. 编译并运行 `tools/embed_icon.c`，把 `assets/app.ico`（16/24/32/48/64/128/256 多尺寸图标）作为图标资源组写入生成的 exe；运行时程序也会把该图标应用到窗口标题栏和任务栏。
+4. 复制生成 `countdown-timer.exe` 到项目根目录。
 
 可选检查：
 
@@ -79,10 +82,13 @@ src/model.blood           状态、消息、阶段与配置类型
 src/logic.blood           纯逻辑：时长校验、格式化、计时阶段、进程解析、执行计划、结果文案
 src/app.blood             界面绘制（draw）与事件/计时/执行逻辑（handle）
 src/sys.blood             NativeSys 外部服务声明、进程加载与执行计划调度
-src/sys_win.c             Win32 FFI 实现（枚举窗口、全屏鼠标选窗、结束进程树、锁屏、关机）
+src/sys_win.c             Win32 FFI 实现（枚举窗口、全屏鼠标选窗、结束进程树、锁屏、关机、设置窗口图标）
 src/logic_tests.blood     纯逻辑单元测试（校验、格式化、进度、解析、计划、文案、截断）
 src/timer_tests.blood     计时阶段与过期 tick 丢弃测试
+assets/app-icon.png       应用图标母版（1024×1024，透明圆角）
+assets/app.ico            Windows 多尺寸图标（嵌入 exe）
 tools/blood-cc.c          Clang 17 兼容包装器源码
+tools/embed_icon.c        PE 图标资源写入工具
 build.ps1                 构建 / 检查 / 测试脚本
 ```
 

@@ -657,6 +657,51 @@ int ct_pick_window(char *buf, size_t cap) {
     return n;
 }
 
+// Applies the embedded application icon (resource group #1) to this process's
+// visible top-level windows once the UI window has been created.
+static int ct_apply_icon_now(void) {
+    HINSTANCE inst = GetModuleHandleW(NULL);
+    HICON icon_big = (HICON)LoadImageW(inst, (LPCWSTR)MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                       GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
+                                       LR_DEFAULTCOLOR | LR_SHARED);
+    HICON icon_small = (HICON)LoadImageW(inst, (LPCWSTR)MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                         GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                                         LR_DEFAULTCOLOR | LR_SHARED);
+    if (!icon_big && !icon_small) return 0;
+    int applied = 0;
+    HWND h = GetTopWindow(NULL);
+    while (h) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid == GetCurrentProcessId() && IsWindowVisible(h)) {
+            wchar_t cls[128];
+            cls[0] = L'\0';
+            GetClassNameW(h, cls, 128);
+            if (wcsncmp(cls, L"CountdownTimerWindowPicker", 26) != 0) {
+                if (icon_big) SendMessageW(h, WM_SETICON, ICON_BIG, (LPARAM)icon_big);
+                if (icon_small) SendMessageW(h, WM_SETICON, ICON_SMALL, (LPARAM)icon_small);
+                applied++;
+            }
+        }
+        h = GetWindow(h, GW_HWNDNEXT);
+    }
+    return applied;
+}
+
+static DWORD WINAPI ct_icon_thread(LPVOID param) {
+    (void)param;
+    for (int i = 0; i < 120; i++) {
+        if (ct_apply_icon_now() > 0) break;
+        Sleep(50);
+    }
+    return 0;
+}
+
+void ct_apply_icon_async(void) {
+    HANDLE t = CreateThread(NULL, 0, ct_icon_thread, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+}
+
 static int ct_enable_shutdown_privilege(void) {
     HANDLE token = NULL;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) {

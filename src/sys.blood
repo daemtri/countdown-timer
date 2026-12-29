@@ -9,6 +9,7 @@ pub extern service NativeSys {
     fn lock_workstation() -> i32 = "ct_lock_workstation"
     fn shutdown() -> i32 = "ct_shutdown"
     fn pick_window(mut buf: [u8]) -> i32 = "ct_pick_window"
+    fn apply_icon_async() = "ct_apply_icon_async"
 }
 
 pub fn load_processes() -> Vec<ProcessInfo> needs { NativeSys } {
