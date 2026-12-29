@@ -103,7 +103,6 @@ static BOOL CALLBACK ct_enum_proc(HWND hwnd, LPARAM lp) {
     CtEnumCtx *ctx = (CtEnumCtx *)lp;
     if (ctx->count >= CT_MAX_PROCS) return TRUE;
     if (!IsWindowVisible(hwnd)) return TRUE;
-    if (GetWindow(hwnd, GW_OWNER) != NULL) return TRUE;
 
     int cloaked = 0;
     if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) {
@@ -120,7 +119,18 @@ static BOOL CALLBACK ct_enum_proc(HWND hwnd, LPARAM lp) {
     RECT rc;
     if (!GetWindowRect(hwnd, &rc)) return TRUE;
     if (rc.right - rc.left < 8 || rc.bottom - rc.top < 8) return TRUE;
-    if (rc.right <= 0 || rc.bottom <= 0) return TRUE;
+    // Minimized windows sit at (-32000, -32000) but still belong to an open app.
+    // Non-minimized windows must intersect the virtual screen so secondary monitors
+    // to the left of / above the primary are honored.
+    if (!IsIconic(hwnd)) {
+        RECT vs;
+        vs.left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        vs.top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        vs.right = vs.left + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        vs.bottom = vs.top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        RECT inter;
+        if (!IntersectRect(&inter, &rc, &vs)) return TRUE;
+    }
 
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
